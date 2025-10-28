@@ -13,12 +13,14 @@ const args = process.argv.slice(2); // пропускаем node и script path
 
 // Ищем аргумент вида --username=...
 const usernameArg = args.find(arg => arg.startsWith('--username='));
-const username = usernameArg ? usernameArg.split('=')[1] : 'Гость';
+const username = usernameArg ? usernameArg.split('=')[1] : 'A kind person';
 
-console.log(`Добро пожаловать в файловый менеджер, ${username}!`);
+console.log(`Welcome to the File Manager, ${username}!`);
 
 // Начальное состояние ----
 let currentDir = os.homedir();
+
+console.log(`You are currently in ${currentDir}`);
 
 // Настраиваем интерфейс readline ----
 const rl = readline.createInterface({
@@ -35,20 +37,24 @@ rl.on('line', async (line) => {
   switch (command) {
     case 'ls':
       fs.readdir(currentDir, (err, files) => {
-        if (err) return console.error('Ошибка:', err.message);
+        if (err) return console.error('Error:', err.message);
         files.forEach(f => console.log(f));
         rl.prompt();
       });
       break;
 
     case 'cd':
-      if (params.length === 0) console.log('Укажите путь');
+      if (params.length === 0) console.log('Specify the path');
       else {
         const newPath = path.resolve(currentDir, params[0]);
         if (fs.existsSync(newPath) && fs.lstatSync(newPath).isDirectory()) {
           currentDir = newPath;
           rl.setPrompt(`${currentDir}> `);
-        } else console.log('Директория не найдена');
+          console.log(`You are currently in ${currentDir}`);
+        } else {
+          console.log('Directory not found');
+          console.log('Operation failed');
+        };
       }
       rl.prompt();
       break;
@@ -58,12 +64,16 @@ rl.on('line', async (line) => {
       break;
 
     default:
-      console.log(`Неизвестная команда: ${command}`);
+      console.log(`Invalid input ${command}`);
       rl.prompt();
   }
 });
 
+// ctr + C or exit
+
 rl.on('close', () => {
-  console.log(`До свидания, ${username}!`);
+  console.log(`Thank you for using File Manager, ${username}, goodbye!`);
   process.exit(0);
 });
+
+// npm run start -- --username=Serg
