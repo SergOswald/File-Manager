@@ -1,8 +1,10 @@
 import readline from 'readline';
 import os from 'os';
 import path from 'path';
-import fs from 'fs';
+//import fs from 'fs';
 import { fileURLToPath } from 'url';
+import fs from 'fs';
+
 
 // Аналог __dirname и __filename для ES-модулей
 const __filename = fileURLToPath(import.meta.url);
@@ -43,21 +45,132 @@ rl.on('line', async (line) => {
       });
       break;
 
-    case 'cd':
-      if (params.length === 0) console.log('Specify the path');
-      else {
-        const newPath = path.resolve(currentDir, params[0]);
-        if (fs.existsSync(newPath) && fs.lstatSync(newPath).isDirectory()) {
-          currentDir = newPath;
-          rl.setPrompt(`${currentDir}> `);
-          console.log(`You are currently in ${currentDir}`);
+      case 'cd':
+        if (params.length === 0) {
+          console.log('Specify the path');
         } else {
-          console.log('Directory not found');
-          console.log('Operation failed');
-        };
+          const newPath = path.resolve(currentDir, params[0]);
+      
+          // Определяем корень текущего диска (Windows) или корневую "/" (Linux/macOS)
+          const rootDir = path.parse(currentDir).root;
+      
+          // Проверяем, что новый путь находится в пределах текущего root
+          if (!newPath.startsWith(rootDir)) {
+            console.log('Operation failed: cannot go upper than root directory');
+          } else if (fs.existsSync(newPath) && fs.lstatSync(newPath).isDirectory()) {
+            currentDir = newPath;
+            rl.setPrompt(`${currentDir}> `);
+            console.log(`You are currently in ${currentDir}`);
+          } else {
+            console.log('Directory not found');
+            console.log('Operation failed');
+          }
+        }
+        rl.prompt();
+        break;
+
+      case 'up': {
+        const parentDir = path.dirname(currentDir);
+        const rootDir = path.parse(currentDir).root;
+
+  // Проверяем, чтобы не выйти за пределы корня
+        if (currentDir === rootDir) {
+        console.log('Already at root directory');
+        } else {
+        currentDir = parentDir;
+        rl.setPrompt(`${currentDir}> `);
+        console.log(`You are currently in ${currentDir}`);
+        }
+
+        rl.prompt();
+        break;
       }
-      rl.prompt();
-      break;
+
+      case 'cat': {
+        if (params.length === 0) {
+          console.log('Specify file name');
+          rl.prompt();
+          break;
+        }
+
+        const filePath = path.resolve(currentDir, params[0]);
+
+        // Проверяем, существует ли файл
+        if (!fs.existsSync(filePath) || fs.lstatSync(filePath).isDirectory()) {
+          console.log('File not found');
+          console.log('Operation failed');
+          rl.prompt();
+          break;
+        }
+
+        // Создаём поток чтения
+        const readStream = fs.createReadStream(filePath, 'utf-8');
+
+        readStream.on('data', chunk => process.stdout.write(chunk));
+        readStream.on('end', () => {
+          console.log('\n--- End of file ---');
+          rl.prompt();
+        });
+        readStream.on('error', err => {
+          console.error('Error reading file:', err.message);
+          rl.prompt();
+        });
+
+        break;
+      }
+
+      case 'add': {
+        if (params.length === 0) {
+          console.log('Specify file name');
+          rl.prompt();
+          break;
+        }
+      
+        const filePath = path.resolve(currentDir, params[0]);
+      
+        try {
+          // Проверяем, существует ли уже файл
+          if (fs.existsSync(filePath)) {
+            console.log('File already exists');
+            console.log('Operation failed');
+          } else {
+            // Создаём пустой файл
+            await fs.promises.writeFile(filePath, '');
+            console.log(`File ${params[0]} created successfully`);
+          }
+        } catch (err) {
+          console.error('Error creating file:', err.message);
+          console.log('Operation failed');
+        }
+      
+        rl.prompt();
+        break;
+      }
+
+      case 'mkdir':
+        if (!params[0]) {
+          console.log('Please provide a directory name.');
+          rl.prompt();
+          break;
+        }
+
+        const dirName = params[0];
+        const dirPath = path.resolve(currentDir, dirName);
+
+        try {
+          await fs.promises.mkdir(dirPath, { recursive: false });
+          console.log(`Directory "${dirName}" created successfully.`);
+        } catch (err) {
+          if (err.code === 'EEXIST') {
+            console.log(`Directory "${dirName}" already exists.`);
+          } else {
+            console.log('Failed to create directory:', err.message);
+          }
+        }
+
+  rl.prompt();
+  break;
+
 
     case 'exit':
       rl.close();
