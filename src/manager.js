@@ -37,15 +37,16 @@ rl.on('line', async (line) => {
   const [command, ...params] = line.trim().split(' ');
 
   switch (command) {
-    case 'ls':
-      fs.readdir(currentDir, (err, files) => {
-        if (err) return console.error('Error:', err.message);
-        files.forEach(f => console.log(f));
-        rl.prompt();
-      });
-      break;
+      case 'ls': {
+        fs.readdir(currentDir, (err, files) => {
+          if (err) return console.error('Error:', err.message);
+          files.forEach(f => console.log(f));
+          rl.prompt();
+        });
+        break;
+      };
 
-      case 'cd':
+      case 'cd': {
         if (params.length === 0) {
           console.log('Specify the path');
         } else {
@@ -68,6 +69,7 @@ rl.on('line', async (line) => {
         }
         rl.prompt();
         break;
+      };
 
       case 'up': {
         const parentDir = path.dirname(currentDir);
@@ -84,7 +86,7 @@ rl.on('line', async (line) => {
 
         rl.prompt();
         break;
-      }
+      };
 
       case 'cat': {
         if (params.length === 0) {
@@ -117,7 +119,7 @@ rl.on('line', async (line) => {
         });
 
         break;
-      }
+      };
 
       case 'add': {
         if (params.length === 0) {
@@ -145,9 +147,9 @@ rl.on('line', async (line) => {
       
         rl.prompt();
         break;
-      }
+      };
 
-      case 'mkdir':
+      case 'mkdir': {
         if (!params[0]) {
           console.log('Please provide a directory name.');
           rl.prompt();
@@ -168,17 +170,226 @@ rl.on('line', async (line) => {
           }
         }
 
-  rl.prompt();
-  break;
+        rl.prompt();
+        break;
+      };
 
+      case 'rn': {
+        if (params.length < 2) {
+          console.log('Usage: rename <oldName> <newName>');
+          rl.prompt();
+          break;
+        }
 
-    case 'exit':
-      rl.close();
-      break;
+        const oldName = params[0];
+        const newName = params[1];
+        const oldPath = path.resolve(currentDir, oldName);
+        const newPath = path.resolve(currentDir, newName);
 
-    default:
-      console.log(`Invalid input ${command}`);
-      rl.prompt();
+        try {
+          // Check if the source file exists
+          await fs.promises.access(oldPath, fs.constants.F_OK);
+        } catch {
+          console.log(`File "${oldName}" does not exist.`);
+          rl.prompt();
+          break;
+        }
+
+        try {
+          // Check if the destination already exists
+          await fs.promises.access(newPath, fs.constants.F_OK);
+          console.log(`Cannot rename: "${newName}" already exists.`);
+          rl.prompt();
+          break;
+        } catch {
+          // If access throws, destination doesn't exist — proceed
+        }
+
+        try {
+          await fs.promises.rename(oldPath, newPath);
+          console.log(`Renamed "${oldName}" → "${newName}" successfully.`);
+        } catch (err) {
+          console.log('Operation failed:', err.message);
+        }
+
+        rl.prompt();
+        break;
+      };
+
+      case 'cp': {
+        if (params.length < 2) {
+          console.log('Usage: copy <sourceFile> <destinationDirectory>');
+          rl.prompt();
+          break;
+        }
+
+        const sourceFile = params[0];
+        const destinationDir = params[1];
+
+        const sourcePath = path.resolve(currentDir, sourceFile);
+        const destDirPath = path.resolve(currentDir, destinationDir);
+        const destFilePath = path.join(destDirPath, path.basename(sourceFile));
+
+        try {
+          // Check that source file exists
+          await fs.promises.access(sourcePath, fs.constants.F_OK);
+
+          // Check that destination directory exists
+          const stat = await fs.promises.stat(destDirPath);
+          if (!stat.isDirectory()) {
+            console.log(`Destination "${destinationDir}" is not a directory.`);
+            rl.prompt();
+            break;
+          }
+
+          // Create readable and writable streams
+          const readable = fs.createReadStream(sourcePath);
+          const writable = fs.createWriteStream(destFilePath);
+
+          // Copy with stream piping
+          readable.pipe(writable);
+
+          writable.on('finish', () => {
+            console.log(`File copied to "${destFilePath}" successfully.`);
+            rl.prompt();
+          });
+
+          readable.on('error', err => {
+            console.log('Error reading source file:', err.message);
+            rl.prompt();
+          });
+
+          writable.on('error', err => {
+            console.log('Error writing destination file:', err.message);
+            rl.prompt();
+          });
+
+        } catch (err) {
+          console.log('Operation failed:', err.message);
+          rl.prompt();
+        }
+
+        break;
+      };
+
+      case 'mv': {
+        if (params.length < 2) {
+          console.log('Usage: move <sourceFile> <destinationDirectory>');
+          rl.prompt();
+          break;
+        }
+      
+        const sourceFile = params[0];
+        const destinationDir = params[1];
+      
+        const sourcePath = path.resolve(currentDir, sourceFile);
+        const destDirPath = path.resolve(currentDir, destinationDir);
+        const destFilePath = path.join(destDirPath, path.basename(sourceFile));
+      
+        try {
+          // Check that source file exists
+          await fs.promises.access(sourcePath, fs.constants.F_OK);
+      
+          // Check that destination directory exists
+          const stat = await fs.promises.stat(destDirPath);
+          if (!stat.isDirectory()) {
+            console.log(`Destination "${destinationDir}" is not a directory.`);
+            rl.prompt();
+            break;
+          }
+      
+          // Create readable and writable streams
+          const readable = fs.createReadStream(sourcePath);
+          const writable = fs.createWriteStream(destFilePath);
+      
+          // Pipe data from source to destination
+          readable.pipe(writable);
+      
+          writable.on('finish', async () => {
+            try {
+              await fs.promises.unlink(sourcePath); // delete the original file
+              console.log(`File moved to "${destFilePath}" successfully.`);
+            } catch (err) {
+              console.log('Failed to delete original file:', err.message);
+            }
+            rl.prompt();
+          });
+      
+          readable.on('error', err => {
+            console.log('Error reading source file:', err.message);
+            rl.prompt();
+          });
+      
+          writable.on('error', err => {
+            console.log('Error writing destination file:', err.message);
+            rl.prompt();
+          });
+      
+        } catch (err) {
+          console.log('Operation failed:', err.message);
+          rl.prompt();
+        }
+      
+        break;
+      };
+
+      case 'rm': {
+        if (!params[0]) {
+          console.log('Usage: delete <filename>');
+          rl.prompt();
+          break;
+        }
+      
+        const fileName = params[0];
+        const filePath = path.resolve(currentDir, fileName);
+      
+        try {
+          const stat = await fs.promises.stat(filePath);
+          if (!stat.isFile()) {
+            console.log(`"${fileName}" is not a file.`);
+            rl.prompt();
+            break;
+          }
+      
+          // Ask for confirmation before deleting
+          rl.question(`Are you sure you want to delete "${fileName}"? (y/n): `, async (answer) => {
+            if (answer.toLowerCase() === 'y') {
+              try {
+                await fs.promises.unlink(filePath);
+                console.log(`File "${fileName}" deleted successfully.`);
+              } catch (err) {
+                console.log('Operation failed:', err.message);
+              }
+            } else {
+              console.log('Deletion cancelled.');
+            }
+            rl.prompt();
+          });
+      
+        } catch (err) {
+          if (err.code === 'ENOENT') {
+            console.log(`File "${fileName}" not found.`);
+          } else {
+            console.log('Operation failed:', err.message);
+          }
+          rl.prompt();
+        }
+      
+        break;
+      };
+      
+      
+
+      case 'exit': {
+        rl.close();
+        break;
+      } ;
+
+      default: {
+        console.log(`Invalid input ${command}`);
+        rl.prompt();
+      };
+
   }
 });
 
