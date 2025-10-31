@@ -4,6 +4,9 @@ import path from 'path';
 //import fs from 'fs';
 import { fileURLToPath } from 'url';
 import fs from 'fs';
+import crypto from 'crypto';
+import { createBrotliCompress } from 'zlib';
+import { createBrotliDecompress } from 'zlib';
 
 
 // Аналог __dirname и __filename для ES-модулей
@@ -378,7 +381,107 @@ rl.on('line', async (line) => {
         break;
       };
       
-      
+      case 'hash': {
+      if (params.length < 1) {
+        console.error('Usage: hash <filename>');
+        break;
+      }
+
+      const filePath = path.resolve(currentDir, params[0]);
+
+      if (!fs.existsSync(filePath)) {
+        console.error('File does not exist.');
+        break;
+      }
+
+      const hash = crypto.createHash('sha256');
+      const stream = fs.createReadStream(filePath);
+
+      stream.on('data', (chunk) => hash.update(chunk));
+      stream.on('end', () => {
+        const fileHash = hash.digest('hex');
+        console.log(`SHA-256 hash: ${fileHash}`);
+        rl.prompt();
+      });
+      stream.on('error', (err) => console.error('Error reading file:', err));
+      break;
+      };
+
+      case 'compress': {
+      if (params.length < 2) {
+        console.error('Usage: compress <source_file> <destination_file>');
+        break;
+      }
+
+      const sourcePath = path.resolve(currentDir, params[0]);
+      const destPath = path.resolve(currentDir, params[1]);
+
+      if (!fs.existsSync(sourcePath)) {
+        console.error('Source file does not exist.');
+        break;
+      }
+
+      try {
+        const readStream = fs.createReadStream(sourcePath);
+        const writeStream = fs.createWriteStream(destPath);
+        const brotli = createBrotliCompress();
+
+        readStream
+          .pipe(brotli)
+          .pipe(writeStream)
+          .on('finish', () => {
+            console.log(`File compressed successfully to: ${destPath}`);
+            rl.prompt();
+          })
+          .on('error', (err) => {
+            console.error('Compression failed:', err.message);
+          });
+
+      } catch (err) {
+        console.error('Error:', err.message);
+      }
+
+      break;
+      };
+
+
+      case 'decompress': {
+      if (params.length < 2) {
+        console.error('Usage: decompress <source_file> <destination_file>');
+        break;
+      }
+
+      const sourcePath = path.resolve(currentDir, params[0]);
+      const destPath = path.resolve(currentDir, params[1]);
+
+      if (!fs.existsSync(sourcePath)) {
+        console.error('Source file does not exist.');
+        break;
+      }
+
+      try {
+        const readStream = fs.createReadStream(sourcePath);
+        const writeStream = fs.createWriteStream(destPath);
+        const brotli = createBrotliDecompress();
+
+        readStream
+          .pipe(brotli)
+          .pipe(writeStream)
+          .on('finish', () => {
+            console.log(`File decompressed successfully to: ${destPath}`);
+            rl.prompt();
+          })
+          .on('error', (err) => {
+            console.error('Decompression failed:', err.message);
+          });
+
+      } catch (err) {
+        console.error('Error:', err.message);
+      }
+
+      break;
+      };
+
 
       case 'exit': {
         rl.close();
