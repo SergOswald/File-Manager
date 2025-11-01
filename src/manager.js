@@ -1,6 +1,282 @@
 import readline from 'readline';
 import os from 'os';
 import path from 'path';
+import fs from 'fs';
+import crypto from 'crypto';
+import { fileURLToPath } from 'url';
+import { createBrotliCompress, createBrotliDecompress } from 'zlib';
+
+// Аналог __dirname и __filename для ES-модулей
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+// Читаем аргументы командной строки
+const args = process.argv.slice(2);
+const usernameArg = args.find(arg => arg.startsWith('--username='));
+const username = usernameArg ? usernameArg.split('=')[1] : 'A kind person';
+
+console.log(`Welcome to the File Manager, ${username}!`);
+
+// Начальное состояние
+let currentDir = os.homedir();
+console.log(`You are currently in ${currentDir}`);
+
+// Настраиваем интерфейс readline
+const rl = readline.createInterface({
+  input: process.stdin,
+  output: process.stdout,
+  prompt: `${currentDir}> `
+});
+
+const updatePrompt = () => rl.setPrompt(`${currentDir}> `);
+
+// ------------------ ТАБЛИЦА КОМАНД ------------------
+const commands = {
+  async ls() {
+  try {
+    const items = await fs.promises.readdir(currentDir);
+    const detailedItems = await Promise.all(
+      items.map(async (name) => {
+        const fullPath = path.join(currentDir, name);
+        try {
+          const stat = await fs.promises.stat(fullPath); // заменили lstat на stat
+          const isDir = stat.isDirectory();
+          return { name, isDir };
+        } catch {
+          return { name, isDir: false };
+        }
+      })
+    );
+
+    // сортировка: сначала папки, потом файлы
+    const sorted = detailedItems.sort((a, b) => {
+      if (a.isDir && !b.isDir) return -1;
+      if (!a.isDir && b.isDir) return 1;
+      return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+    });
+
+    // вывод
+    for (const item of sorted) {
+      const type = item.isDir ? '[DIR] ' : '[FILE]';
+      console.log(`${type} ${item.name}`);
+    }
+  } catch (err) {
+    console.error('Error:', err.message);
+  }
+  },
+
+
+  async cd(...params) {
+    if (!params[0]) return console.log('Specify the path');
+
+    const newPath = path.resolve(currentDir, params[0]);
+    const rootDir = path.parse(currentDir).root;
+
+    if (!newPath.startsWith(rootDir)) {
+      console.log('Operation failed: cannot go upper than root directory');
+      return;
+    }
+
+    if (fs.existsSync(newPath) && fs.lstatSync(newPath).isDirectory()) {
+      currentDir = newPath;
+      updatePrompt();
+      console.log(`You are currently in ${currentDir}`);
+    } else {
+      console.log('Directory not found');
+    }
+  },
+
+  async up() {
+    const parentDir = path.dirname(currentDir);
+    const rootDir = path.parse(currentDir).root;
+
+    if (currentDir === rootDir) console.log('Already at root directory');
+    else {
+      currentDir = parentDir;
+      updatePrompt();
+      console.log(`You are currently in ${currentDir}`);
+    }
+  },
+
+  async cat(...params) {
+    if (!params[0]) return console.log('Specify file name');
+
+    const filePath = path.resolve(currentDir, params[0]);
+    if (!fs.existsSync(filePath)) return console.log('File not found');
+
+    const readStream = fs.createReadStream(filePath, 'utf-8');
+    readStream.on('data', chunk => process.stdout.write(chunk));
+    readStream.on('end', () => console.log('\n--- End of file ---'));
+    readStream.on('error', err => console.error('Error reading file:', err.message));
+  },
+
+  async add(...params) {
+    if (!params[0]) return console.log('Specify file name');
+
+    const filePath = path.resolve(currentDir, params[0]);
+    if (fs.existsSync(filePath)) return console.log('File already exists');
+
+    try {
+      await fs.promises.writeFile(filePath, '');
+      console.log(`File "${params[0]}" created successfully`);
+    } catch (err) {
+      console.error('Error creating file:', err.message);
+    }
+  },
+
+  async mkdir(...params) {
+    if (!params[0]) return console.log('Specify directory name');
+
+    const dirPath = path.resolve(currentDir, params[0]);
+    try {
+      await fs.promises.mkdir(dirPath);
+      console.log(`Directory "${params[0]}" created successfully.`);
+    } catch (err) {
+      if (err.code === 'EEXIST') console.log('Directory already exists.');
+      else console.error('Failed to create directory:', err.message);
+    }
+  },
+
+  async rn(oldName, newName) {
+    if (!oldName || !newName) return console.log('Usage: rn <old> <new>');
+
+    const oldPath = path.resolve(currentDir, oldName);
+    const newPath = path.resolve(currentDir, newName);
+
+    try {
+      await fs.promises.rename(oldPath, newPath);
+      console.log(`Renamed "${oldName}" → "${newName}"`);
+    } catch (err) {
+      console.error('Rename failed:', err.message);
+    }
+  },
+
+  async cp(source, destinationDir) {
+    if (!source || !destinationDir) return console.log('Usage: cp <source> <dest_dir>');
+
+    const src = path.resolve(currentDir, source);
+    const destDir = path.resolve(currentDir, destinationDir);
+    const destFile = path.join(destDir, path.basename(source));
+
+    try {
+      const readable = fs.createReadStream(src);
+      const writable = fs.createWriteStream(destFile);
+      readable.pipe(writable);
+      writable.on('finish', () => console.log(`File copied to "${destFile}"`));
+    } catch (err) {
+      console.error('Copy failed:', err.message);
+    }
+  },
+
+  async mv(source, destinationDir) {
+    if (!source || !destinationDir) return console.log('Usage: mv <source> <dest_dir>');
+
+    const src = path.resolve(currentDir, source);
+    const destDir = path.resolve(currentDir, destinationDir);
+    const destFile = path.join(destDir, path.basename(source));
+
+    try {
+      const readable = fs.createReadStream(src);
+      const writable = fs.createWriteStream(destFile);
+      readable.pipe(writable);
+      writable.on('finish', async () => {
+        await fs.promises.unlink(src);
+        console.log(`File moved to "${destFile}"`);
+      });
+    } catch (err) {
+      console.error('Move failed:', err.message);
+    }
+  },
+
+  async rm(...params) {
+    if (!params[0]) return console.log('Usage: rm <filename>');
+    const filePath = path.resolve(currentDir, params[0]);
+
+    if (!fs.existsSync(filePath)) return console.log('File not found.');
+
+    rl.question(`Are you sure you want to delete "${params[0]}"? (y/n): `, async (answer) => {
+      if (answer.toLowerCase() === 'y') {
+        try {
+          await fs.promises.unlink(filePath);
+          console.log('File deleted.');
+        } catch (err) {
+          console.error('Delete failed:', err.message);
+        }
+      } else console.log('Cancelled.');
+      rl.prompt();
+    });
+  },
+
+  async hash(...params) {
+    if (!params[0]) return console.log('Usage: hash <filename>');
+
+    const filePath = path.resolve(currentDir, params[0]);
+    if (!fs.existsSync(filePath)) return console.log('File not found');
+
+    const hash = crypto.createHash('sha256');
+    const stream = fs.createReadStream(filePath);
+    stream.on('data', chunk => hash.update(chunk));
+    stream.on('end', () => console.log('SHA-256:', hash.digest('hex')));
+  },
+
+  async compress(source, dest) {
+    if (!source || !dest) return console.log('Usage: compress <source> <dest>');
+    const src = path.resolve(currentDir, source);
+    const dst = path.resolve(currentDir, dest);
+
+    const readStream = fs.createReadStream(src);
+    const writeStream = fs.createWriteStream(dst);
+    const brotli = createBrotliCompress();
+    readStream.pipe(brotli).pipe(writeStream)
+      .on('finish', () => console.log(`Compressed → ${dst}`));
+  },
+
+  async decompress(source, dest) {
+    if (!source || !dest) return console.log('Usage: decompress <source> <dest>');
+    const src = path.resolve(currentDir, source);
+    const dst = path.resolve(currentDir, dest);
+
+    const readStream = fs.createReadStream(src);
+    const writeStream = fs.createWriteStream(dst);
+    const brotli = createBrotliDecompress();
+    readStream.pipe(brotli).pipe(writeStream)
+      .on('finish', () => console.log(`Decompressed → ${dst}`));
+  },
+
+  async exit() {
+    rl.close();
+  }
+};
+
+// ------------------ ОСНОВНОЙ ЦИКЛ ------------------
+rl.prompt();
+
+rl.on('line', async (line) => {
+  const [cmd, ...params] = line.trim().split(' ');
+  const command = commands[cmd];
+
+  if (command) {
+    await command(...params);
+  } else {
+    console.log(`Invalid input: ${cmd}`);
+  }
+
+  rl.prompt();
+});
+
+// Закрытие
+rl.on('close', () => {
+  console.log(`Thank you for using File Manager, ${username}, goodbye!`);
+  process.exit(0);
+});
+
+
+// npm run start -- --username=Serg
+
+/*
+import readline from 'readline';
+import os from 'os';
+import path from 'path';
 //import fs from 'fs';
 import { fileURLToPath } from 'url';
 import fs from 'fs';
@@ -504,3 +780,5 @@ rl.on('close', () => {
 });
 
 // npm run start -- --username=Serg
+
+*/
